@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Cerebro de la flota</title>
+<style>
+  :root {
+    --bg: #0e1116; --surface: #161b22; --surface-2: #1c222b; --border: #2a3341;
+    --text: #e6e9ef; --text-dim: #8b95a5; --text-faint: #5b6472;
+    --ember: #ff7a45; --teal: #45d6c4; --amber: #f5b942; --danger: #ff6b6b;
+    --red-clan: #ef5354; --blue-clan: #5b93ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-variant-numeric: tabular-nums; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  header h1 { font-size: 1.05rem; margin: 0; }
+  .status { display: flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-dim); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+  .dot.live { background: var(--teal); box-shadow: 0 0 0 3px rgba(69,214,196,0.2); }
+
+  .layout { display: grid; grid-template-columns: 300px 1fr 340px; height: calc(100vh - 49px); }
+  .col { overflow-y: auto; padding: 14px; border-right: 1px solid var(--border); }
+  .col:last-child { border-right: none; }
+
+  .clan-block { margin-bottom: 16px; padding: 10px 12px; background: var(--surface); border-radius: 10px; border: 1px solid var(--border); }
+  .clan-block h3 { margin: 0 0 6px; font-size: 0.85rem; }
+  .clan-block .stat-row { display: flex; justify-content: space-between; font-size: 0.76rem; color: var(--text-dim); padding: 1px 0; }
+
+  .bot-row { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; cursor: pointer; font-size: 0.82rem; }
+  .bot-row:hover { background: var(--surface-2); }
+  .bot-row.selected { background: var(--surface-2); outline: 1px solid var(--ember); }
+  .bot-row .clan-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .bot-row .name { flex: 1; }
+  .bar { height: 4px; border-radius: 2px; background: var(--surface-2); width: 40px; overflow: hidden; flex: none; }
+  .bar > div { height: 100%; }
+
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .panel h3 { margin: 0 0 10px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-faint); }
+  .kv { display: flex; justify-content: space-between; font-size: 0.85rem; padding: 3px 0; border-bottom: 1px solid var(--border); }
+  .kv:last-child { border-bottom: none; }
+  .kv .k { color: var(--text-dim); }
+
+  .nn-svg { width: 100%; height: 260px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 600; }
+  .badge.fight { background: rgba(255,122,69,0.15); color: var(--ember); }
+  .badge.flee { background: rgba(69,214,196,0.15); color: var(--teal); }
+
+  .events-feed { display: flex; flex-direction: column; gap: 6px; }
+  .event-item { font-size: 0.76rem; padding: 6px 8px; background: var(--surface-2); border-radius: 6px; border-left: 2px solid var(--ember); }
+  .event-item .type { font-weight: 600; color: var(--text); }
+  .event-item .meta { color: var(--text-faint); margin-top: 2px; }
+
+  .empty { color: var(--text-faint); font-size: 0.82rem; padding: 20px 8px; text-align: center; }
+
+  .panel-control select, .panel-control input {
+    width: 100%; background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 7px 9px; font-size: 0.82rem; margin-bottom: 8px; font-family: inherit;
+  }
+  .quick-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .quick-btn {
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text-dim);
+    border-radius: 999px; padding: 5px 11px; font-size: 0.74rem; cursor: pointer;
+  }
+  .quick-btn:hover { border-color: var(--ember); color: var(--text); }
+  .send-btn {
+    width: 100%; background: var(--ember); border: none; color: #1a0f08; font-weight: 700;
+    border-radius: 6px; padding: 9px; font-size: 0.84rem; cursor: pointer;
+  }
+  .send-btn:hover { opacity: 0.9; }
+  .cmd-log { max-height: 120px; overflow-y: auto; font-size: 0.72rem; color: var(--text-faint); margin-top: 8px; }
+  .cmd-log div { padding: 2px 0; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🧠 Cerebro de la flota</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">conectando...</span></div>
+</header>
+
+<div class="panel-control" style="background:var(--surface); border-bottom:1px solid var(--border); padding:10px 20px; display:flex; align-items:center; gap:10px;">
+  <select id="cmdTarget" style="width:140px; margin:0;"></select>
+  <input id="cmdText" type="text" placeholder='ej: mina hierro, sigueme, guerra roja azul, clanes equipense' style="flex:1; margin:0;" />
+  <button class="send-btn" id="cmdSend" style="width:auto; padding:8px 18px; margin:0;">Enviar</button>
+</div>
+<div class="quick-actions" style="padding:8px 20px 0; background:var(--surface); border-bottom:1px solid var(--border);">
+  <button class="quick-btn" data-cmd="mina hierro">mina hierro</button>
+  <button class="quick-btn" data-cmd="tala">tala</button>
+  <button class="quick-btn" data-cmd="construye">construye</button>
+  <button class="quick-btn" data-cmd="para">para</button>
+  <button class="quick-btn" data-cmd="sigue">sigue</button>
+  <button class="quick-btn" data-cmd="estado">estado</button>
+  <button class="quick-btn" data-cmd="clanes equipense">⚔ clanes equípense</button>
+  <button class="quick-btn" data-cmd="dominio">dominio</button>
+</div>
+<div id="cmdLog" class="cmd-log" style="padding:6px 20px; background:var(--surface); border-bottom:1px solid var(--border);"></div>
+
+<div class="layout">
+  <div class="col" id="botList"></div>
+  <div class="col" id="detail"><div class="empty">Elegí un bot de la izquierda</div></div>
+  <div class="col" id="side"></div>
+</div>
+
+<script>
+let snapshot = null;
+let selected = null;
+let socket = null;
+
+function clanColor(clanName) {
+  const c = (clanName || '').toLowerCase();
+  if (c.includes('roja') || c === 'red') return 'var(--red-clan)';
+  if (c.includes('azul') || c === 'blue') return 'var(--blue-clan)';
+  return 'var(--text-dim)';
+}
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  socket = new WebSocket(`${proto}://${location.host}`);
+  socket.onopen = () => { document.getElementById('dot').classList.add('live'); document.getElementById('statusText').textContent = 'en vivo'; };
+  socket.onclose = () => { document.getElementById('dot').classList.remove('live'); document.getElementById('statusText').textContent = 'desconectado, reintentando...'; setTimeout(connect, 2000); };
+  socket.onerror = () => socket.close();
+  socket.onmessage = (msg) => {
+    snapshot = JSON.parse(msg.data);
+    render();
+  };
+}
+
+function logCmd(target, text) {
+  const log = document.getElementById('cmdLog');
+  const line = document.createElement('div');
+  line.textContent = `${new Date().toLocaleTimeString()} → [${target}] ${text}`;
+  log.prepend(line);
+  while (log.children.length > 15) log.removeChild(log.lastChild);
+}
+
+function sendCommand(target, text) {
+  if (!text || !socket || socket.readyState !== 1) return;
+  socket.send(JSON.stringify({ type: 'command', target, text }));
+  logCmd(target, text);
+}
+
+function populateTargets() {
+  const select = document.getElementById('cmdTarget');
+  const prevValue = select.value;
+  const options = ['todos', ...Object.keys(snapshot?.clans || {}), ...Object.keys(snapshot?.bots || {}).sort()];
+  select.innerHTML = options.map((o) => `<option value="${o}">${o === 'todos' ? '🌐 todos' : o}</option>`).join('');
+  if (options.includes(prevValue)) select.value = prevValue;
+}
+
+document.getElementById('cmdSend').addEventListener('click', () => {
+  const target = document.getElementById('cmdTarget').value || 'todos';
+  const input = document.getElementById('cmdText');
+  sendCommand(target, input.value.trim());
+  input.value = '';
+});
+document.getElementById('cmdText').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') document.getElementById('cmdSend').click();
+});
+document.querySelectorAll('.quick-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = document.getElementById('cmdTarget').value || 'todos';
+    sendCommand(target, btn.dataset.cmd);
+  });
+});
+
+function render() {
+  populateTargets();
+  renderBotList();
+  renderDetail();
+  renderSide();
+}
+
+function renderBotList() {
+  const el = document.getElementById('botList');
+  const bots = Object.entries(snapshot.bots || {}).sort(([a], [b]) => a.localeCompare(b));
+
+  const clanBlocks = Object.entries(snapshot.clans || {}).map(([name, c]) => `
+    <div class="clan-block">
+      <h3 style="color:${clanColor(name)}">${name}</h3>
+      <div class="stat-row"><span>dominio</span><span class="mono">${c.score}</span></div>
+      <div class="stat-row"><span>bajas</span><span class="mono">${c.totals?.kills || 0}</span></div>
+      <div class="stat-row"><span>miembros</span><span class="mono">${(c.members||[]).length}</span></div>
+    </div>
+  `).join('');
+
+  const rows = bots.map(([username, b]) => {
+    const hp = Math.max(0, Math.min(20, b.state?.health ?? 0)) / 20 * 100;
+    const food = Math.max(0, Math.min(20, b.state?.food ?? 0)) / 20 * 100;
+    const stale = Date.now() - (b.updatedAt || 0) > 15000;
+    return `
+      <div class="bot-row ${selected === username ? 'selected' : ''}" data-user="${username}" style="opacity:${stale ? 0.4 : 1}">
+        <span class="clan-dot" style="background:${clanColor(b.clan)}"></span>
+        <span class="name">${username}</span>
+        <span class="bar" title="vida"><div style="width:${hp}%; background:${hp<30?'var(--danger)':'var(--teal)'}"></div></span>
+        <span class="bar" title="comida"><div style="width:${food}%; background:var(--amber)"></div></span>
+      </div>`;
+  }).join('');
+
+  el.innerHTML = clanBlocks + (rows || '<div class="empty">Sin bots reportando todavía</div>');
+  el.querySelectorAll('.bot-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      selected = row.dataset.user;
+      const targetSelect = document.getElementById('cmdTarget');
+      if (targetSelect) targetSelect.value = selected;
+      render();
+    });
+  });
+}
+
+function fmtPos(p) { return p ? `${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}` : '—'; }
+
+function renderAllNeuronsOverview() {
+  const entries = Object.entries(snapshot.bots || {})
+    .filter(([, b]) => b.decision)
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return '';
+
+  const rows = entries.map(([username, b]) => {
+    const nn = b.decision.neuralNetwork;
+    const fight = nn?.fight ?? 0, flee = nn?.flee ?? 0;
+    return `
+      <div style="display:flex; align-items:center; gap:8px; padding:4px 0; font-size:0.76rem;">
+        <span style="width:70px; color:${clanColor(b.clan)}" class="mono">${username}</span>
+        <span style="width:90px; color:var(--text-faint)">${b.perception?.threat || '—'}</span>
+        <span class="bar" style="width:60px"><div style="width:${fight*100}%; background:var(--ember)"></div></span>
+        <span class="bar" style="width:60px"><div style="width:${flee*100}%; background:var(--teal)"></div></span>
+        <span class="badge ${b.decision.final}">${(b.decision.final||'?').toUpperCase()}</span>
+      </div>`;
+  }).join('');
+
+  return `
+    <div class="panel">
+      <h3>Todas las neuronas activas (fight / flee, en vivo)</h3>
+      <div style="display:flex; gap:8px; font-size:0.7rem; color:var(--text-faint); padding-bottom:4px;">
+        <span style="width:70px">bot</span><span style="width:90px">amenaza</span>
+        <span style="width:60px">fight</span><span style="width:60px">flee</span>
+      </div>
+      ${rows}
+    </div>`;
+}
+
+function renderDetail() {
+  const el = document.getElementById('detail');
+  el.innerHTML = renderAllNeuronsOverview();
+  if (!selected || !snapshot.bots[selected]) {
+    el.innerHTML += '<div class="empty">Elegí un bot de la izquierda para ver su detalle</div>';
+    return;
+  }
+  const b = snapshot.bots[selected];
+  const d = b.decision;
+
+  let decisionHtml = '<div class="empty">Sin decisión de combate reciente</div>';
+  if (d) {
+    const nn = d.neuralNetwork;
+    decisionHtml = `
+      <div class="kv"><span class="k">Amenaza</span><span>${b.perception?.threat || '—'} (${b.perception?.distance ?? '?'}m)</span></div>
+      <div class="kv"><span class="k">Hostiles cerca</span><span class="mono">${b.perception?.nearbyHostiles ?? '?'}</span></div>
+      <div class="kv"><span class="k">Reglas</span><span>${d.rules.hardSafe ? '✓ seguro pelear' : '✗ fuerza huida'}${d.rules.outnumbered ? ' · superado en número' : ''}</span></div>
+      ${nn ? `<div class="kv"><span class="k">Red neuronal</span><span class="mono">fight ${nn.fight.toFixed(2)} / flee ${nn.flee.toFixed(2)}</span></div>` : '<div class="kv"><span class="k">Red neuronal</span><span>sin modelo, usando respaldo</span></div>'}
+      ${d.combatKnowledgeWinRate != null ? `<div class="kv"><span class="k">Conocimiento global</span><span class="mono">${(d.combatKnowledgeWinRate*100).toFixed(0)}% victorias hist.</span></div>` : ''}
+      <div class="kv"><span class="k">Decisión final</span><span class="badge ${d.final}">${(d.final || d.preliminary || '?').toUpperCase()}</span></div>
+    `;
+  }
+
+  el.innerHTML += `
+    <div class="panel">
+      <h3>${selected}</h3>
+      <div class="kv"><span class="k">Clan</span><span style="color:${clanColor(b.clan)}">${b.clan}</span></div>
+      <div class="kv"><span class="k">Vida</span><span class="mono">${b.state?.health ?? '?'}/20</span></div>
+      <div class="kv"><span class="k">Comida</span><span class="mono">${b.state?.food ?? '?'}/20</span></div>
+      <div class="kv"><span class="k">Posición</span><span class="mono">${fmtPos(b.state?.position)}</span></div>
+      <div class="kv"><span class="k">Hora</span><span>${b.state?.isNight ? 'Noche' : 'Día'}</span></div>
+      <div class="kv"><span class="k">Enfoque actual</span><span>${b.focus || '—'}</span></div>
+      <div class="kv"><span class="k">Última acción</span><span>${b.lastAction || '—'}</span></div>
+    </div>
+    <div class="panel">
+      <h3>Decisión de combate</h3>
+      ${decisionHtml}
+    </div>
+    <div class="panel">
+      <h3>Red neuronal (pelear / huir)</h3>
+      ${renderNNSvg(b.decision?.neuralNetwork)}
+    </div>
+  `;
+}
+
+function renderNNSvg(nnOutput) {
+  const inputs = ['health','food','threatDist','hostiles','arma','armadura','noche'];
+  const w = 300, h = 240, inX = 40, hidX = 150, outX = 260;
+  const inYs = inputs.map((_, i) => 20 + i * ((h-40)/6));
+  const hidYs = Array.from({length: 6}, (_, i) => 15 + i * ((h-30)/5));
+  const outYs = [60, 170];
+
+  let lines = '';
+  for (let i = 0; i < inYs.length; i++) {
+    for (let j = 0; j < hidYs.length; j++) {
+      lines += `<line x1="${inX}" y1="${inYs[i]}" x2="${hidX}" y2="${hidYs[j]}" stroke="var(--border)" stroke-width="0.5" />`;
+    }
+  }
+  for (let j = 0; j < hidYs.length; j++) {
+    for (let k = 0; k < outYs.length; k++) {
+      lines += `<line x1="${hidX}" y1="${hidYs[j]}" x2="${outX}" y2="${outYs[k]}" stroke="var(--border)" stroke-width="0.5" />`;
+    }
+  }
+
+  const inNodes = inputs.map((name, i) => `<circle cx="${inX}" cy="${inYs[i]}" r="5" fill="var(--surface-2)" stroke="var(--text-faint)"/><text x="${inX-8}" y="${inYs[i]+3}" font-size="8" fill="var(--text-faint)" text-anchor="end">${name}</text>`).join('');
+  const hidNodes = hidYs.map((y) => `<circle cx="${hidX}" cy="${y}" r="6" fill="var(--surface-2)" stroke="var(--text-dim)"/>`).join('');
+
+  const fight = nnOutput?.fight ?? 0, flee = nnOutput?.flee ?? 0;
+  const outNodes = `
+    <circle cx="${outX}" cy="${outYs[0]}" r="${8 + fight*10}" fill="var(--ember)" opacity="${0.3 + fight*0.6}"/>
+    <text x="${outX+12}" y="${outYs[0]+3}" font-size="9" fill="var(--ember)">fight ${fight.toFixed(2)}</text>
+    <circle cx="${outX}" cy="${outYs[1]}" r="${8 + flee*10}" fill="var(--teal)" opacity="${0.3 + flee*0.6}"/>
+    <text x="${outX+12}" y="${outYs[1]+3}" font-size="9" fill="var(--teal)">flee ${flee.toFixed(2)}</text>
+  `;
+
+  return `<svg class="nn-svg" viewBox="0 0 340 ${h}">${lines}${inNodes}${hidNodes}${outNodes}</svg>`;
+}
+
+function renderSide() {
+  const el = document.getElementById('side');
+  const clanNames = Object.keys(snapshot.clans || {});
+
+  const squadsHtml = clanNames.map((name) => {
+    const list = snapshot.squads?.[name] || [];
+    if (list.length === 0) return '';
+    return `<div class="panel"><h3>Escuadrones — ${name}</h3>` + list.map((s) => `
+      <div class="kv"><span class="k">vs ${s.target}</span><span>${s.members.map((m) => `${m.username}(${m.role})`).join(', ')}</span></div>
+    `).join('') + '</div>';
+  }).join('');
+
+  const tasksHtml = clanNames.map((name) => {
+    const list = snapshot.tasks?.[name] || [];
+    if (list.length === 0) return '';
+    return `<div class="panel"><h3>Tareas activas — ${name}</h3>` + list.slice(0, 8).map((t) => `
+      <div class="kv"><span class="k">${t.type}</span><span>${t.owner || 'sin asignar'}</span></div>
+    `).join('') + '</div>';
+  }).join('');
+
+  const eventsHtml = clanNames.map((name) => {
+    const list = (snapshot.events?.[name] || []).slice(-12).reverse();
+    if (list.length === 0) return '';
+    return `<div class="panel"><h3>Eventos — ${name}</h3><div class="events-feed">` + list.map((e) => `
+      <div class="event-item">
+        <div class="type">${e.type}</div>
+        <div class="meta">${e.by || '?'} · ${new Date(e.at).toLocaleTimeString()}</div>
+      </div>
+    `).join('') + '</div></div>';
+  }).join('');
+
+  el.innerHTML = (squadsHtml || '') + (tasksHtml || '') + (eventsHtml || '<div class="empty">Sin eventos todavía</div>');
+}
+
+connect();
+</script>
+</body>
+</html>

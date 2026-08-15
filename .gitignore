@@ -1,0 +1,7 @@
+node_modules/
+data/
+start.ps1
+*.log
+server/
+dashstats.json
+*.pptx
